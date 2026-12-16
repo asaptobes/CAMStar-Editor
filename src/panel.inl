@@ -40,18 +40,31 @@ void controls(float dt) {
     static const char *curves[] = {"Linear", "Ease in / out"};
     static const char *repeats[] = {"Once", "Loop", "Ping-pong"};
     if (tab == 0) {
-        number("Field of view", a.fov, 10, 120, 1, "%.0f deg",
+        number("Field of view", d.state == Mounted ? c.rear.fov : a.fov, 10, 120, 1, "%.0f deg",
                "Z / X to zoom. Lower values narrow the view.");
-        number("Roll", a.roll, -180, 180, 1, "%+.1f deg", "R / F to bank. Press 0 for level.");
-        number("Flight speed", c.speed, .1f, 50, .1f, "%.1f m/s",
+        number("Roll", d.state == Mounted ? c.rear.roll : a.roll, -180, 180, 1, "%+.1f deg",
+               "R / F to bank. Press 0 for level.");
+        number("Flight speed", c.speed, .05f, 50, .05f, "%.2f m/s",
                "Hold Shift for fast or Ctrl for precision.");
         number("Response", c.response, 1, 30, 1, "%.0f", "Lower values give longer starts and stops.");
-        number("Mouse look", c.sensitivity, .1f, 3, .1f, "%.1fx",
+        number("Mouse look", c.sensitivity, .05f, 3, .05f, "%.2fx",
                "Use arrows with the panel closed for fine aim.");
-        choice("Thirds grid", c.guides, yes, 2, "H hides all CineCam overlays.");
+        choice("Handheld", c.handheld.enabled, yes, 2, "Adds drift and grip motion. Rear mount stays rigid.");
+        number("Handheld strength", c.handheld.amount, 0, 100, 1, "%.0f%%",
+               "Try 15 to 25 percent for a subtle dolly.");
+        number("Handheld rate", c.handheld.rate, .25f, 2, .05f, "%.2fx",
+               "Adjust the speed of the handheld motion.");
+        choice("Thirds grid", c.guides, yes, 2, "H hides all editor overlays.");
+        choice("Hide on play", c.hideOnPlay, yes, 2, "Hide the editor when a shot starts. H restores it.");
+        if (button("Hide UI", "H", "H to restore the panel, guides and reticle.")) clean = true;
         if (button("Reset lens", "Enter", "Return to 48 degrees and a level horizon.")) {
-            a.roll = 0;
-            a.fov = 48;
+            if (d.state == Mounted) {
+                c.rear.roll = 0;
+                c.rear.fov = 95;
+            } else {
+                a.roll = 0;
+                a.fov = 48;
+            }
         }
         if (button("Free flight", "C", "Stop playback here. U also clears the target.")) d.stop();
     } else if (tab == 1) {
@@ -81,14 +94,14 @@ void controls(float dt) {
             float old = m.arc;
             number("Sweep", m.arc, -720, 720, 1, "%+.0f deg", "Reverse the sign to orbit the other way.");
             if (std::abs(m.arc) < 1) m.arc = old < 0 ? 1.f : -1.f;
-            number("Orbit speed", m.speed, .05f, 180, .25f, "%.2f deg/s",
+            number("Orbit speed", m.speed, .01f, 180, .05f, "%.2f deg/s",
                    "Average speed over the full sweep.");
         } else if (c.mode == Still || c.mode == Keyframes) {
             number(c.mode == Still ? "Hold" : "Per segment", m.seconds, .25f, 120, .25f, "%.2f s",
                    "Duration in seconds.");
         } else {
             number("Travel", m.travel, .1f, 100, .1f, "%.1f m", "Length of the move from start to finish.");
-            number("Speed", m.speed, .05f, 30, .05f, "%.2f m/s", "Average speed along the camera track.");
+            number("Speed", m.speed, .01f, 30, .01f, "%.2f m/s", "Average speed along the camera track.");
         }
         if (c.mode != Still)
             choice("Motion", m.ease, curves, 2, "Linear keeps a constant rate on preset moves.");
@@ -102,7 +115,7 @@ void controls(float dt) {
         }
         if (button("Play from start", "B", "Space pauses or resumes. C releases the camera.")) play();
         if (button("Stop here", "C", "Return to flying while keeping the target.")) d.stop();
-    } else {
+    } else if (tab == 3) {
         if (button("Add keyframe", fmt("%02d / 32", d.path.count).c_str(),
                    "K records position, rotation, roll and FOV."))
             addKey();
@@ -123,17 +136,69 @@ void controls(float dt) {
             c.mode = Keyframes;
             play();
         }
-        if (button("Save path", "Enter", "Replace CineCam-Director.path with these keys."))
-            notice(d.path.count && writeFile(L"CineCam-Director.path", d.path)
-                       ? "Path saved"
-                       : "No keys or file unavailable");
+        if (button("Save path", "Enter", "Replace CAMStar-Editor.path with these keys."))
+            notice(d.path.count && writeFile(L"CAMStar-Editor.path", d.path) ? "Path saved"
+                                                                             : "No keys or file unavailable");
         if (button("Load path", "Enter", "Replace current keys with the saved path.")) {
             d.stop();
-            notice(readFile(L"CineCam-Director.path", d.path) ? "Path loaded" : "No valid path found");
+            notice((readFile(L"CAMStar-Editor.path", d.path) || readFile(L"CineCam-Director.path", d.path))
+                       ? "Path loaded"
+                       : "No valid path found");
         }
         if (button("Clear keys", "Enter", "Clear this session. The saved file stays intact.")) {
             d.stop();
             d.path.count = 0;
+        }
+    } else if (tab == 4) {
+        auto &m = c.rear;
+        if (button(d.state == Mounted ? "Detach rear camera" : "Mount rear camera", "M",
+                   "Use the selected car, or your current vehicle."))
+            toggleMount();
+        number("Side offset", m.side, -3, 3, .01f, "%+.2f m", "Negative moves left. Positive moves right.");
+        number("Setback", m.setback, -2, 5, .01f, "%+.2f m", "Distance behind the rear bumper.");
+        number("Height", m.height, .1f, 5, .01f, "%.2f m", "Height from the bottom of the model.");
+        number("Pan", m.yaw, -180, 180, 1, "%+.0f deg", "0 looks behind. 180 looks forward over the car.");
+        number("Tilt", m.pitch, -85, 85, 1, "%+.0f deg", "Negative tilts down toward the road.");
+        number("Roll", m.roll, -180, 180, 1, "%+.0f deg", "Added to the vehicle's bank angle.");
+        number("Field of view", m.fov, 10, 120, 1, "%.0f deg", "95 degrees gives a wide action camera view.");
+        if (button("Reset mount", "Enter", "Restore the rear-facing wide lens.")) m = {};
+        if (button("Hide UI and drive", "H", "H returns to setup. End exits the camera.")) {
+            if (d.state != Mounted) toggleMount();
+            if (d.state == Mounted) clean = true;
+        }
+    } else {
+        if (button("Save as default", "Enter", "Use the current setup each time you open CAMStar."))
+            notice(writeFile(defaultFile, snapshot()) ? "Default saved" : "Cannot save default");
+        if (button("Load default", "Enter", "Restore your saved startup setup.")) loadSettings(defaultFile);
+        if (button("Last session", "Enter", "Restore the setup from the previous exit."))
+            loadSettings(lastFile);
+        if (button("Factory settings", "Enter", "Try slower linear moves. Save to make permanent.")) {
+            recall(Settings{});
+            notice("Factory settings loaded");
+        }
+        if (item("User preset", fmt("<  %02d / %02d  >", slot + 1, slotCount),
+                 "Left or right to choose one of eight slots.") &&
+            (delta || ok))
+            slot = (slot + (delta ? delta : 1) + slotCount) % slotCount;
+        const auto &saved = slots[slot];
+        item("Saved shot", occupied[slot] ? shots[saved.mode] : "Empty",
+             "Presets include all shot settings and the lens.");
+        if (occupied[slot]) {
+            item("Lens", fmt("%.0f deg   /   %+.1f roll", saved.fov, saved.roll),
+                 "Keyframes are saved separately on tab 4.");
+            item("Vehicle focus", parts[saved.focus], "Picked surfaces are specific to one vehicle.");
+        }
+        if (button("Load preset", "Enter", "Apply the slot to your current camera and target.")) {
+            if (occupied[slot]) {
+                recall(saved);
+                notice(fmt("Preset %02d loaded", slot + 1));
+            } else
+                notice("This slot is empty");
+        }
+        if (button(occupied[slot] ? "Replace preset" : "Save preset", "Enter",
+                   "Store current settings in this slot.")) {
+            storeSlot();
+            row = 4;
         }
     }
     row = (row + vertical + count) % count;
@@ -155,17 +220,26 @@ void render() {
         drawRect(.4996f, .5f + side * .0115f - .0035f, .0008f, .007f, color);
     }
     if (panel) {
-        constexpr float x = .031f, y = .064f, w = .266f, line = .034f, start = y + .114f;
+        constexpr float x = .031f, y = .064f, w = .266f, line = .034f, start = y + .145f;
         const float base = start + count * line;
         drawRect(x, y, w, base - y + .086f, ink);
         drawRect(x, y, w, .003f, amber);
-        text("CINECAM", x + .012f, y + .014f, .026f, white);
-        text("D I R E C T O R", x + w - .012f, y + .022f, .014f, amber, 2);
-        const char *labels[] = {"1   Lens", "2   Target", "3   Shots", "4   Keys"};
-        for (int i = 0; i < 4; i++) {
-            float tx = x + i * w / 4;
-            if (tab == i) drawRect(tx, y + .059f, w / 4, .037f, 0x34404FFF);
-            text(labels[i], tx + w / 8, y + .068f, .015f, tab == i ? amber : dim, 1);
+        drawRect(x, y + .003f, w, .081f, 0x000000FF);
+        if (logo >= 0) {
+            RECT client{};
+            float aspect = GetClientRect(window, &client) && client.bottom > 0
+                               ? float(client.right) / client.bottom
+                               : 16.f / 9;
+            float width = std::min(.2f, .225f / std::max(1.f, aspect));
+            drawImage(logo, x + .008f, y + .005f, width, 0, 1);
+        } else
+            text("CAMStar EDITOR", x + .012f, y + .021f, .026f, white);
+        text("v0.1.1", x + w - .012f, y + .03f, .015f, amber, 2);
+        const char *labels[] = {"1 Lens", "2 Target", "3 Shots", "4 Keys", "5 Mount", "6 Saves"};
+        for (int i = 0; i < 6; i++) {
+            float tx = x + i * w / 6;
+            if (tab == i) drawRect(tx, y + .088f, w / 6, .037f, 0x34404FFF);
+            text(labels[i], tx + w / 12, y + .097f, .014f, tab == i ? amber : dim, 1);
         }
         for (int i = 0; i < count; i++) {
             float top = start + line * i;
@@ -180,16 +254,25 @@ void render() {
         text(rows[row].help, x + .012f, base + .019f, .013f, white);
         text("Arrows   Adjust       Enter   Select       Tab   Fold", x + .012f, base + .05f, .013f, dim);
     }
-    const char *states[] = {"FREE", "PLAY", "PAUSE", "HOLD"};
+    const char *states[] = {"FREE", "PLAY", "PAUSE", "HOLD", "MOUNT"};
     drawRect(.20f, .893f, .60f, .076f, ink);
-    drawRect(.20f, .893f, .60f * (d.state == Fly ? 1 : d.cursor), .0025f, amber);
-    text(fmt("%s    /    %s    /    %s      %.1f s       |       FOV  %.1f       ROLL  %+.1f",
-             states[d.state], d.subject.label(), shots[d.cfg.mode], d.duration(), d.camera.fov,
-             d.camera.roll),
-         .5f, .904f, .017f, white, 1);
-    text("WASD   Move     Q/E   Lift     T/G   Pick     V   Car     B   Play     Space   Pause     C   Stop  "
-         "   H   Clean     End   Exit",
-         .5f, .938f, .014f, dim, 1);
+    drawRect(.20f, .893f, .60f * (d.state == Fly || d.state == Mounted ? 1 : d.cursor), .0025f, amber);
+    if (d.state == Mounted) {
+        text(fmt("REAR MOUNT      /      FOV  %.1f       TILT  %+.1f       ROLL  %+.1f", d.cfg.rear.fov,
+                 d.cfg.rear.pitch, d.cfg.rear.roll),
+             .5f, .904f, .017f, white, 1);
+        text("5   Mount settings       H   Hide UI and drive       M   Detach       End   Exit", .5f, .938f,
+             .014f, dim, 1);
+    } else {
+        text(fmt("%s    /    %s    /    %s      %.1f s       |       FOV  %.1f       ROLL  %+.1f",
+                 states[d.state], d.subject.label(), shots[d.cfg.mode], d.duration(), d.camera.fov,
+                 d.camera.roll),
+             .5f, .904f, .017f, white, 1);
+        text("WASD   Move     Q/E   Lift     T/G   Pick     V   Car     B   Play     Space   Pause     C   "
+             "Stop  "
+             "   H   Hide UI     End   Exit",
+             .5f, .938f, .014f, dim, 1);
+    }
     if (noticeTime > 0) {
         drawRect(.35f, .805f, .3f, .044f, ink);
         text(note, .5f, .816f, .016f, amber, 1);

@@ -20,6 +20,46 @@ void motionTests() {
     assert(box.plausible() && box.anchor(TailL, {}).x < 0 && box.anchor(TailR, {}).x > 0);
     assert(box.anchor(FrontR, {}).y > 0 && box.anchor(BackL, {}).y < 0);
     assert(closeEnough(box.anchor(Surface, hit).x, hit.x));
+    assert(box.anchor(HeadPair, {}).y > box.anchor(Hood, {}).y && box.anchor(Hood, {}).y > 0);
+    assert(box.anchor(Trunk, {}).y < 0 && box.anchor(Trunk, {}).y > box.anchor(TailPair, {}).y);
+    assert(box.anchor(HeadL, {}).x < 0 && box.anchor(HeadR, {}).x > 0);
+    RearMount rear;
+    auto rearPose = rear.pose(car, box);
+    auto localPos = car.local(rearPose.pos);
+    assert(closeEnough(localPos.y, box.lo.y - rear.setback) &&
+           closeEnough(localPos.z, box.lo.z + rear.height));
+    assert(rearPose.forward().dot(car.forward) < -.99f);
+    rear.yaw = 180;
+    assert(rear.pose(car, box).forward().dot(car.forward) > .99f);
+    Basis banked{{}, {.8660254f, 0, -.5f}, {0, 1, 0}, {.5f, 0, .8660254f}};
+    rear.pitch = 0;
+    assert(closeEnough(rear.pose(banked, box).roll, 30));
+    rear.yaw = 0;
+    assert(closeEnough(rear.pose(banked, box).roll, -30));
+    Director rig;
+    rig.cfg.mode = Push;
+    rig.subject.active = true;
+    assert(!rig.mount());
+    rig.subject.vehicle = true;
+    assert(rig.start());
+    assert(closeEnough(rig.output().yaw, rig.camera.yaw));
+    rig.cfg.handheld.enabled = 1;
+    rig.advance(.5f);
+    auto shaken = rig.output();
+    assert((shaken.pos - rig.camera.pos).length() > .0001f && closeEnough(shaken.fov, rig.camera.fov));
+    rig.state = Paused;
+    rig.advance(.1f);
+    assert(closeEnough(shaken.yaw, rig.output().yaw));
+    assert(rig.start());
+    for (int i = 0; i < 60; i++)
+        rig.advance(1.f / 120);
+    assert(closeEnough(shaken.roll, rig.output().roll) && closeEnough(shaken.pitch, rig.output().pitch));
+    assert(rig.mount());
+    assert(closeEnough(rig.output().fov, 95));
+    auto first = rig.output();
+    rig.subject.axes.origin.x += 7;
+    rig.advance(.1f);
+    assert(closeEnough(rig.output().pos.x, first.pos.x + 7) && closeEnough(rig.output().yaw, first.yaw));
     Shot m;
     m.angle = 0;
     m.radius = 3;
@@ -36,6 +76,10 @@ void motionTests() {
     assert(closeEnough(phase(3, 2, PingPong), .5f) && closeEnough(phase(2, 2, Loop), 0) &&
            closeEnough(phase(3, 2, Once), 1));
     Director a, b;
+    assert(closeEnough(a.cfg.speed, .8f) && closeEnough(a.cfg.shot().speed, 2));
+    for (auto &shot : a.cfg.presets)
+        assert(shot.ease == 0);
+    assert(closeEnough(a.cfg.presets[Push].duration(Push, 0), 20));
     for (int i = 0; i < 30; i++)
         a.fly(1.f / 30, 1, 0, 0, 1);
     for (int i = 0; i < 144; i++)
@@ -70,11 +114,20 @@ void motionTests() {
         assert(a.path.add(p));
     assert(!a.path.add(p));
     FILE *f = std::fopen("build/test-data.tmp", "w+b");
+    a.cfg.handheld = {1, 34, 1.3f};
+    a.cfg.hideOnPlay = 1;
+    a.cfg.rear.side = -.7f;
     assert(f && save(f, a.cfg) && save(f, a.path));
     std::rewind(f);
     Settings cfg;
     Path path;
     assert(load(f, cfg) && cfg.mode == Keyframes && load(f, path) && path.count == 32);
+    assert(cfg.hideOnPlay && cfg.handheld.enabled && closeEnough(cfg.handheld.amount, 34));
+    assert(closeEnough(cfg.rear.side, -.7f) && closeEnough(cfg.handheld.rate, 1.3f));
+    std::rewind(f);
+    std::fputs("CineCam-1", f);
+    std::rewind(f);
+    assert(load(f, cfg) && cfg.mode == Keyframes && !cfg.handheld.enabled && !cfg.hideOnPlay);
     std::rewind(f);
     assert(!load(f, path) && path.count == 32);
     std::fclose(f);
@@ -173,6 +226,12 @@ uint64_t *nativeCall() {
 void drawRect(float, float, float, float, uint32_t) {
     draws++;
 }
+int createTexture(const char *) {
+    return 7;
+}
+void drawImage(int, float, float, float, float, float) {
+    draws++;
+}
 void drawText(const char *, float, float, float, uint32_t, int) {
     draws++;
 }
@@ -205,10 +264,52 @@ int main() {
     assert(d.subject.part == TailPair);
     step('G');
     assert(d.subject.part == Surface && closeEnough(d.subject.point().x, .8f));
+    step('M');
+    assert(d.state == Mounted && closeEnough(lens, 95) && tab == 4);
+    step('H');
+    blocked = false;
+    int mountedDraws = draws;
+    step(VK_SPACE);
+    step('W');
+    step('C');
+    assert(draws == mountedDraws && d.state == Mounted && !blocked);
+    step('H');
+    assert(!clean && blocked);
+    step('M');
+    assert(d.state == Fly && closeEnough(lens, 48));
+    step('1');
+    for (int i = 0; i < 5; ++i)
+        step(VK_DOWN);
+    step(VK_RETURN);
+    assert(d.cfg.handheld.enabled);
+    step(VK_RETURN);
+    assert(!d.cfg.handheld.enabled);
     step('R');
-    assert(closeEnough(rotation.y, .72f * rad));
+    assert(closeEnough(rotation.y, .16f * rad));
+    step('6');
+    d.subject.part = Hood;
+    step(VK_RETURN);
+    assert(tab == 5 && row == 0);
+    d.cfg.rear.height = 1.6f;
+    step(VK_UP);
+    step(VK_RETURN);
+    assert(occupied[0] && slots[0].focus == Hood && closeEnough(slots[0].rear.height, 1.6f));
+    Settings copy;
+    assert(readFile(slotFile(0).c_str(), copy) && copy.focus == Hood);
+    readStartup();
+    assert(closeEnough(d.cfg.rear.height, .85f) && d.subject.part == Hood);
+    step('6');
+    step(VK_UP);
+    step(VK_UP);
+    step(VK_RETURN);
+    assert(closeEnough(d.cfg.rear.height, 1.6f));
+    std::remove("build/CAMStar-Editor-slot-1.cfg");
+    std::remove("build/CAMStar-Editor-default.cfg");
+    d.cfg.hideOnPlay = 1;
+    int prePlay = draws;
     step('B');
-    assert(d.state == Playing);
+    assert(d.state == Playing && clean && draws == prePlay);
+    d.cfg.hideOnPlay = 0;
     step(VK_SPACE);
     assert(d.state == Paused);
     step('3');
@@ -231,6 +332,6 @@ int main() {
     assert(verified);
     step(VK_END);
     assert(!active && destroyed && handle < 0);
-    std::remove("build/CineCam-Director.cfg");
+    std::remove("build/CAMStar-Editor.cfg");
     std::puts("PASS: motion, targets, timing, paths, storage, mocked ViceHook controls and teardown");
 }

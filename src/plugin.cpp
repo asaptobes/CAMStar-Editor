@@ -9,6 +9,7 @@ namespace {
 using namespace cine;
 HMODULE module;
 int handle = -1;
+int logo = -1;
 Director d;
 Entity target;
 bool panel = true, clean = false, verified = false, haveMouse = false;
@@ -67,6 +68,53 @@ template <class T> bool readFile(const wchar_t *name, T &data) {
     std::fclose(f);
     return ok;
 }
+constexpr wchar_t defaultFile[] = L"CAMStar-Editor-default.cfg";
+constexpr wchar_t lastFile[] = L"CAMStar-Editor.cfg";
+constexpr int slotCount = 8;
+int slot = 0;
+Settings slots[slotCount];
+bool occupied[slotCount]{};
+std::wstring slotFile(int i) {
+    return L"CAMStar-Editor-slot-" + std::to_wstring(i + 1) + L".cfg";
+}
+Settings snapshot() {
+    Settings s = d.cfg;
+    if (d.subject.vehicle) {
+        s.focus = d.subject.part == Surface ? Center : d.subject.part;
+        s.trim = d.subject.part == Surface ? V{} : d.subject.trim;
+    }
+    return s;
+}
+void recall(const Settings &settings) {
+    if (d.state != Mounted) d.stop();
+    d.cfg = settings;
+    d.cursor = 0;
+    d.camera.fov = settings.fov;
+    d.camera.roll = settings.roll;
+    if (d.subject.vehicle) {
+        d.subject.part = settings.focus;
+        d.subject.trim = settings.trim;
+    }
+}
+void loadSettings(const wchar_t *name) {
+    Settings settings;
+    if (!readFile(name, settings)) return notice("No saved setup found");
+    recall(settings);
+    notice("Setup loaded");
+}
+void storeSlot() {
+    Settings settings = snapshot();
+    if (!writeFile(slotFile(slot).c_str(), settings)) return notice("Could not save preset");
+    slots[slot] = settings;
+    occupied[slot] = true;
+    notice(fmt("Preset %02d saved", slot + 1));
+}
+void readStartup() {
+    Settings settings;
+    if (!readFile(defaultFile, settings) && !readFile(lastFile, settings))
+        readFile(L"CineCam-Director.cfg", settings);
+    recall(settings);
+}
 V v(Vector3 a) {
     return {a.x, a.y, a.z};
 }
@@ -77,7 +125,7 @@ bool exists(Entity e) {
     return e.valid() && ENTITY::DOES_ENTITY_EXIST(e);
 }
 void apply() {
-    const auto &c = d.camera;
+    const auto c = d.output();
     CAM::SET_CAM_COORD(handle, vec(c.pos), FALSE);
     CAM::SET_CAM_ROT(handle, {c.pitch * rad, c.roll * rad, c.yaw * rad, 0}, 2, FALSE);
     CAM::SET_CAM_FOV(handle, c.fov);
@@ -94,18 +142,19 @@ void leave() {
     destroy(handle);
     RemovePropW(window, recovery);
     handle = -1;
+    if (!writeFile(lastFile, snapshot())) logLine("[CAMStar] Could not save settings.");
     d.release();
     target = {};
     input = {};
-    if (!writeFile(L"CineCam-Director.cfg", d.cfg)) logLine("[CineCam] Could not save settings.");
 }
 void enter() {
-    if (!exists(PLAYER::PLAYER_PED_ID())) return showNotification("CineCam | Wait for story mode.");
+    if (!exists(PLAYER::PLAYER_PED_ID())) return showNotification("CAMStar | Wait for story mode.");
     V pos = v(CAM::GET_GAMEPLAY_CAM_COORD()), rot = v(CAM::GET_GAMEPLAY_CAM_ROT(2));
     if (!pos.valid() || !rot.valid()) return;
+    readStartup();
     d.camera = {pos, wrap(rot.z / rad), clamp(rot.x / rad, -89.f, 89.f), d.cfg.roll, d.cfg.fov};
     handle = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
-    if (handle < 0) return showNotification("CineCam | Camera unavailable.");
+    if (handle < 0) return showNotification("CAMStar | Camera unavailable.");
     if (window) SetPropW(window, recovery, reinterpret_cast<HANDLE>(intptr_t(handle) + 1));
     CAM::SET_CAM_ACTIVE(handle, TRUE);
     apply();
@@ -130,6 +179,10 @@ void select(Entity e, const V *surface) {
     if (!exists(e) || !basis(e, s.axes)) return notice("Aim at a vehicle or object");
     s.active = true;
     s.vehicle = ENTITY::IS_ENTITY_A_VEHICLE(e) != FALSE;
+    if (s.vehicle && !surface) {
+        s.part = d.cfg.focus;
+        s.trim = d.cfg.trim;
+    }
     if (s.vehicle && nativeExists(0x2FAB58182347222Aull)) {
         // This build uses a 64-bit model key, including for dimensions.
         auto model = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, e);
@@ -153,7 +206,8 @@ void select(Entity e, const V *surface) {
     notice(fmt("Locked   /   %s", s.label()));
 }
 void pick(bool surface) {
-    V a = d.camera.pos, b = a + d.camera.forward() * 300;
+    auto view = d.output();
+    V a = view.pos, b = a + view.forward() * 300;
     int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(vec(a), vec(b), -1,
                                                                         PLAYER::PLAYER_PED_ID(), 7);
     alignas(16) uint64_t hit[2]{}, end[2]{}, normal[2]{}, ent[2]{};
@@ -172,17 +226,35 @@ void currentCar() {
 void play(bool preview = false) {
     if (!d.start(preview))
         notice(d.cfg.mode == Keyframes ? "Add at least two keyframes" : "Pick a subject with T, G or V");
+    else if (!preview && d.cfg.hideOnPlay)
+        clean = true;
+}
+void toggleMount() {
+    if (d.state == Mounted) {
+        d.stop();
+        return;
+    }
+    if (!d.subject.vehicle) currentCar();
+    if (!d.mount()) {
+        notice("Select a vehicle with T or V");
+        return;
+    }
+    panel = true;
+    tab = 4;
+    row = 0;
+    notice("Rear mount   /   H to drive");
 }
 void pause() {
     if (d.state == Playing)
         d.state = Paused;
-    else if (d.state == Paused)
+    else if (d.state == Paused) {
         d.state = Playing;
-    else
+        if (d.cfg.hideOnPlay) clean = true;
+    } else if (d.state != Mounted)
         play();
 }
 void addKey() {
-    if (d.path.add(d.camera))
+    if (d.path.add(d.state == Mounted ? d.output() : d.camera))
         notice(fmt("Keyframe %02d recorded", d.path.count));
     else
         notice("Path full   /   32 keys");
@@ -203,7 +275,7 @@ void hotkeys() {
         row = 0;
     }
     if (k['H']) clean = !clean;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         if (k['1' + i]) {
             tab = i;
             row = 0;
@@ -215,6 +287,7 @@ void hotkeys() {
     if (k['V']) currentCar();
     if (k['U']) d.release();
     if (k['N']) cyclePart(1);
+    if (k['M']) toggleMount();
     if (k['B']) play();
     if (k['O']) play(true);
     if (k['C']) d.stop();
@@ -234,7 +307,7 @@ void manual(float dt) {
     float scale = slow ? .2f : (shift ? 4.f : 1.f);
     if (d.state == Fly) {
         if (!d.subject.active) {
-            float turn = dt * 75 * scale;
+            float turn = dt * 18 * scale;
             if (haveMouse && gr.valid()) {
                 c.yaw += wrap((gr.z - previous.z) / rad) * d.cfg.sensitivity;
                 c.pitch += (gr.x - previous.x) / rad * d.cfg.sensitivity;
@@ -251,9 +324,14 @@ void manual(float dt) {
     }
     previous = gr;
     haveMouse = gr.valid();
-    if (d.state == Fly || d.cfg.mode != Keyframes) {
-        c.roll = wrap(c.roll + input.axis('R', 'F') * dt * 36 * scale);
-        c.fov = clamp(c.fov + input.axis('X', 'Z') * dt * 24 * scale, 10.f, 120.f);
+    if (d.state == Mounted) {
+        auto &m = d.cfg.rear;
+        m.roll = wrap(m.roll + input.axis('R', 'F') * dt * 8 * scale);
+        m.fov = clamp(m.fov + input.axis('X', 'Z') * dt * 6 * scale, 10.f, 120.f);
+        if (input.tap['0']) m.roll = 0;
+    } else if (d.state == Fly || d.cfg.mode != Keyframes) {
+        c.roll = wrap(c.roll + input.axis('R', 'F') * dt * 8 * scale);
+        c.fov = clamp(c.fov + input.axis('X', 'Z') * dt * 6 * scale, 10.f, 120.f);
         if (input.tap['0']) c.roll = 0;
         d.cfg.roll = c.roll;
         d.cfg.fov = c.fov;
@@ -267,25 +345,38 @@ void focusedTick(float dt) {
         enter();
     }
     if (handle < 0) return;
-    blockGameInput(VH_BLOCK_KEYBOARD);
     if (!exists(PLAYER::PLAYER_PED_ID())) return leave();
     if (d.subject.active && (!exists(target) || !basis(target, d.subject.axes))) {
+        if (d.state == Mounted && clean) return leave();
         d.release();
         notice("Subject lost   /   Free camera");
     }
     noticeTime -= dt;
-    hotkeys();
+    // In a clean rear view, let the driver steer, brake and shift without triggering editor commands.
+    bool driving = d.state == Mounted && clean;
+    if (driving) {
+        if (input.tap['H'] || input.tap[VK_TAB]) {
+            clean = false;
+            panel = true;
+            tab = 4;
+            row = 0;
+            input = {};
+        }
+    } else
+        hotkeys();
     if (panel && !clean) controls(dt);
-    manual(dt);
+    // Swallow the transition key too (H can also be mapped to headlights).
+    if (!driving || !clean) blockGameInput(VH_BLOCK_KEYBOARD);
+    if (d.state != Mounted || !clean) manual(dt);
     d.advance(dt);
-    if (!d.camera.pos.valid()) return leave();
+    if (!d.output().pos.valid()) return leave();
     apply();
     if (!verified && (checking += dt) > .65f) {
         verified = CAM::IS_CAM_RENDERING(handle) ||
-                   (v(CAM::GET_FINAL_RENDERED_CAM_COORD()) - d.camera.pos).length() < 2;
+                   (v(CAM::GET_FINAL_RENDERED_CAM_COORD()) - d.output().pos).length() < 2;
         if (!verified) {
             leave();
-            return showNotification("CineCam | Camera did not render. Turn off other cameras.");
+            return showNotification("CAMStar | Camera did not render. Turn off other cameras.");
         }
     }
     if (!clean) render();
@@ -311,15 +402,17 @@ void tick(float dt) {
 }
 [[maybe_unused]] void run() {
     if (getGameVersion() != 1794606036 || !nativeExists(0x15B993B9A8320786ull)) {
-        logLine("[CineCam] Unsupported game build or missing script camera.");
+        logLine("[CAMStar] Unsupported game build or missing script camera.");
         return;
     }
     folder.resize(32768);
     folder.resize(GetModuleFileNameW(module, folder.data(), DWORD(folder.size())));
     folder.resize(folder.find_last_of(L"\\/") + 1);
-    readFile(L"CineCam-Director.cfg", d.cfg);
-    logLine("[CineCam] Director 0.1.0 ready. End toggles the camera.");
-    showNotification("CineCam Director    /    END to open");
+    for (int i = 0; i < slotCount; ++i)
+        occupied[i] = readFile(slotFile(i).c_str(), slots[i]);
+    logo = createTexture("CAMStar-Editor\\camstar-wordmark.png");
+    logLine("[CAMStar] Editor 0.1.1 ready. End toggles the camera.");
+    showNotification("CAMStar Editor 0.1.1    /    END to open");
     LARGE_INTEGER freq, last, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);

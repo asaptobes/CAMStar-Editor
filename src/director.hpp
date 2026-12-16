@@ -3,11 +3,16 @@
 
 namespace cine {
 struct Settings {
-    float speed = 4, response = 8, sensitivity = 1, fov = 48, roll = 0;
+    float speed = .8f, response = 5, sensitivity = .4f, fov = 48, roll = 0;
+    int focus = Center;
+    V trim;
     int mode = Orbit, guides = 0;
+    int hideOnPlay = 0;
+    Handheld handheld;
+    RearMount rear;
     Shot presets[MoveCount]{};
     Settings() {
-        presets[Orbit].speed = 15;
+        presets[Orbit].speed = 2;
         presets[Orbit].radius = 6;
         presets[Push].radius = presets[Pull].radius = 3.5f;
         presets[SlideLeft].angle = presets[SlideRight].angle = 0;
@@ -26,7 +31,7 @@ struct Subject {
         return !active ? "Free aim" : (!vehicle && part == Center ? "Object center" : parts[part]);
     }
 };
-enum State { Fly, Playing, Paused, Held };
+enum State { Fly, Playing, Paused, Held, Mounted };
 struct Director {
     Settings cfg;
     Path path;
@@ -35,7 +40,18 @@ struct Director {
     State state = Fly;
     V velocity;
     double elapsed = 0;
+    double flightTime = 0;
     float cursor = 0;
+    Pose output() const {
+        if (state == Mounted) return cfg.rear.pose(subject.axes, subject.bounds);
+        return cfg.handheld.sample(camera, state == Fly ? flightTime : elapsed);
+    }
+    bool mount() {
+        if (!subject.active || !subject.vehicle) return false;
+        velocity = {};
+        state = Mounted;
+        return true;
+    }
     void stop() {
         state = Fly;
         velocity = {};
@@ -72,7 +88,9 @@ struct Director {
         evaluate();
     }
     void advance(float dt) {
+        if (state == Mounted) return;
         if (state == Fly) {
+            flightTime += dt;
             if (subject.active) camera.aim(subject.point());
             return;
         }
@@ -84,7 +102,10 @@ struct Director {
             elapsed += dt;
             float seconds = duration();
             cursor = phase(elapsed, seconds, cfg.shot().repeat);
-            if (cfg.shot().repeat == Once && elapsed >= seconds) state = Held;
+            if (cfg.shot().repeat == Once && elapsed >= seconds) {
+                state = Held;
+                elapsed = seconds;
+            }
         }
         evaluate();
     }

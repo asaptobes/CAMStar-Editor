@@ -43,10 +43,27 @@ struct Pose {
         pitch = clamp(std::atan2(d.z, flat) / rad, -89.95f, 89.95f);
     }
 };
-enum Part { Center, TailPair, TailL, TailR, FrontL, FrontR, BackL, BackR, Surface, PartCount };
-inline constexpr const char *parts[] = {"Whole vehicle",    "Rear lights",      "Left rear light",
-                                        "Right rear light", "Front left wheel", "Front right wheel",
-                                        "Rear left wheel",  "Rear right wheel", "Picked point"};
+enum Part {
+    Center,
+    TailPair,
+    TailL,
+    TailR,
+    HeadPair,
+    HeadL,
+    HeadR,
+    Hood,
+    Trunk,
+    FrontL,
+    FrontR,
+    BackL,
+    BackR,
+    Surface,
+    PartCount
+};
+inline constexpr const char *parts[] = {
+    "Whole vehicle",     "Rear lights",       "Left rear light",  "Right rear light",  "Front lights",
+    "Left front light",  "Right front light", "Hood / engine",    "Trunk / rear deck", "Front left wheel",
+    "Front right wheel", "Rear left wheel",   "Rear right wheel", "Picked point"};
 struct Bounds {
     V lo{-.97f, -2.35f, -.55f}, hi{.97f, 2.35f, .95f};
     bool plausible() const {
@@ -58,11 +75,56 @@ struct Bounds {
         if (part == Surface) return hit;
         V s = hi - lo, p = (lo + hi) * .5f;
         if (part == Center) return p;
-        int side = (part == TailL || part == FrontL || part == BackL) ? -1 : 1;
+        int side = (part == TailL || part == HeadL || part == FrontL || part == BackL) ? -1 : 1;
         if (part <= TailR)
             return {p.x + (part == TailPair ? 0 : side * .38f * s.x), lo.y + .03f * s.y, lo.z + .54f * s.z};
+        if (part <= HeadR)
+            return {p.x + (part == HeadPair ? 0 : side * .36f * s.x), hi.y - .04f * s.y, lo.z + .45f * s.z};
+        if (part == Hood) return {p.x, hi.y - .19f * s.y, lo.z + .59f * s.z};
+        if (part == Trunk) return {p.x, lo.y + .15f * s.y, lo.z + .65f * s.z};
         return {p.x + side * .46f * s.x, p.y + (part <= FrontR ? .31f : -.31f) * s.y,
                 lo.z + clamp(.22f * s.z, .22f, .64f)};
+    }
+};
+static_assert(sizeof(parts) / sizeof(parts[0]) == PartCount);
+
+struct RearMount {
+    float side = 0, setback = .18f, height = .85f, yaw = 0, pitch = -5, roll = 0, fov = 95;
+    Pose pose(const Basis &car, const Bounds &box) const {
+        Pose p;
+        p.pos = car.world({(box.lo.x + box.hi.x) * .5f + side, box.lo.y - setback, box.lo.z + height});
+        // Compose the mount's local rotation with all three vehicle axes, including body bank.
+        Pose local{{}, 180 + yaw, pitch};
+        V dir = car.vector(local.forward()), right = car.vector(local.right());
+        V up = {right.y * dir.z - right.z * dir.y, right.z * dir.x - right.x * dir.z,
+                right.x * dir.y - right.y * dir.x};
+        p.yaw = std::atan2(-dir.x, dir.y) / rad;
+        p.pitch = std::atan2(dir.z, std::hypot(dir.x, dir.y)) / rad;
+        p.roll = wrap(std::atan2(-right.z, up.z) / rad + roll);
+        p.fov = fov;
+        return p;
+    }
+};
+
+struct Handheld {
+    int enabled = 0;
+    float amount = 25, rate = 1;
+    Pose sample(Pose p, double seconds) const {
+        if (!enabled || amount <= 0) return p;
+        // Continuous, deterministic bands for body sway, breathing and small grip corrections.
+        // Sample from the unmodified shot every frame so the shake cannot accumulate.
+        double t = seconds * rate;
+        auto wave = [t](double f, double phase) {
+            double a = 6.28318530718 * t * f;
+            return float(.57 * std::sin(a + phase) + .27 * std::sin(2.73 * a + phase * 3) +
+                         .12 * std::sin(6.31 * a - phase) + .04 * std::sin(12.1 * a + phase * 4));
+        };
+        float k = amount * .01f;
+        p.pos = p.pos + p.right() * (.035f * k * wave(.49, 1.3)) + V{0, 0, .026f * k * wave(.37, 3.8)};
+        p.yaw = wrap(p.yaw + k * 1.1f * wave(.56, 2.4));
+        p.pitch = clamp(p.pitch + k * .9f * wave(.64, 1.1), -89.95f, 89.95f);
+        p.roll = wrap(p.roll + k * 1.3f * wave(.43, 4.7));
+        return p;
     }
 };
 enum Move { Still, Push, Pull, SlideLeft, SlideRight, Orbit, Keyframes, MoveCount };
@@ -70,8 +132,8 @@ inline constexpr const char *shots[] = {"Static",        "Dolly in", "Dolly out"
                                         "Left to right", "Orbit",    "Keyframes"};
 enum Repeat { Once, Loop, PingPong };
 struct Shot {
-    float angle = 35, radius = 5, height = .65f, travel = 4, arc = 110, speed = 1, seconds = 4;
-    int ease = 1, repeat = Once;
+    float angle = 35, radius = 5, height = .65f, travel = 4, arc = 110, speed = .2f, seconds = 10;
+    int ease = 0, repeat = Once;
     float duration(int mode, int keys) const {
         if (mode == Keyframes) return seconds * std::max(1, keys - 1);
         if (mode == Still) return seconds;
