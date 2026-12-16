@@ -1,0 +1,12 @@
+/build/
+/dist/
+*.asi
+*.dll
+*.exe
+*.zip
+*.tmp
+*.cfg
+*.path
+*.log
+.vs/
+.vscode/
