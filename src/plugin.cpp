@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "natives.h"
 #include "storage.hpp"
+#include "take.hpp"
 #include <cstring>
 #include <string>
 #include <cstdarg>
@@ -137,7 +138,9 @@ void destroy(int cam) {
     CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
     STREAMING::CLEAR_FOCUS();
 }
+void stopReplay();
 void leave() {
+    stopReplay();
     if (handle < 0) return;
     destroy(handle);
     RemovePropW(window, recovery);
@@ -267,6 +270,7 @@ void cyclePart(int step) {
     } while ((s.part == Surface && !s.hasHit) || (!s.vehicle && s.part != Center && s.part != Surface));
     s.trim = {};
 }
+#include "replay.inl"
 void hotkeys() {
     auto &k = input.tap;
     if (k[VK_TAB]) {
@@ -275,7 +279,7 @@ void hotkeys() {
         row = 0;
     }
     if (k['H']) clean = !clean;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         if (k['1' + i]) {
             tab = i;
             row = 0;
@@ -288,6 +292,14 @@ void hotkeys() {
     if (k['U']) d.release();
     if (k['N']) cyclePart(1);
     if (k['M']) toggleMount();
+    if (k[VK_NEXT]) {
+        if (replaying)
+            stopReplay();
+        else
+            startReplay();
+    }
+    if (k['L'] && replaying) take.paused = !take.paused;
+    if (k['J']) startReplay(true);
     if (k['B']) play();
     if (k['O']) play(true);
     if (k['C']) d.stop();
@@ -340,6 +352,7 @@ void manual(float dt) {
 #include "panel.inl"
 
 void focusedTick(float dt) {
+    if (recording) return recordTick(dt);
     if (input.tap[VK_END]) {
         if (handle >= 0) return leave();
         enter();
@@ -353,7 +366,7 @@ void focusedTick(float dt) {
     }
     noticeTime -= dt;
     // In a clean rear view, let the driver steer, brake and shift without triggering editor commands.
-    bool driving = d.state == Mounted && clean;
+    bool driving = d.state == Mounted && clean && !replaying;
     if (driving) {
         if (input.tap['H'] || input.tap[VK_TAB]) {
             clean = false;
@@ -365,6 +378,10 @@ void focusedTick(float dt) {
     } else
         hotkeys();
     if (panel && !clean) controls(dt);
+    if (handle < 0) return;
+    replayTick(dt);
+    if (replaying && d.subject.active && target == recordedCar && !basis(target, d.subject.axes))
+        return leave();
     // Swallow the transition key too (H can also be mapped to headlights).
     if (!driving || !clean) blockGameInput(VH_BLOCK_KEYBOARD);
     if (d.state != Mounted || !clean) manual(dt);
@@ -386,6 +403,8 @@ void tick(float dt) {
     DWORD pid = 0;
     GetWindowThreadProcessId(fg, &pid);
     if (pid != GetCurrentProcessId()) {
+        if (replaying) stopReplay();
+        if (recording) recording = false;
         input = {};
         haveMouse = false;
         d.velocity = {};
@@ -411,8 +430,8 @@ void tick(float dt) {
     for (int i = 0; i < slotCount; ++i)
         occupied[i] = readFile(slotFile(i).c_str(), slots[i]);
     logo = createTexture("CAMStar-Editor\\camstar-wordmark.png");
-    logLine("[CAMStar] Editor 0.1.1 ready. End toggles the camera.");
-    showNotification("CAMStar Editor 0.1.1    /    END to open");
+    logLine("[CAMStar] Editor 0.1.2 experimental ready. End toggles the camera.");
+    showNotification("CAMStar Editor 0.1.2 experimental    /    END to open");
     LARGE_INTEGER freq, last, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);

@@ -43,3 +43,13 @@ namespace STREAMING {
 	static inline void CLEAR_FOCUS() { vh::invoke<void>(0x1B6C104179335083ull); }
 	static inline void SET_FOCUS_POS_AND_VEL(Vector3 p0, Vector3 p1) { vh::invoke<void>(0x99BABF1DDA091077ull, p0, p1); }
 }
+namespace ENTITY {
+	static inline Vector3 GET_ENTITY_ROTATION(Entity p0, int p1) { return vh::invoke<Vector3>(0x3CD34B701F635079ull, p0, p1); }
+	static inline float GET_ENTITY_SPEED(Entity p0) { return vh::invoke<float>(0x5ACC207E04945AEFull, p0); }
+	static inline void SET_ENTITY_COORDS_NO_OFFSET(Entity p0, Vector3 p1, BOOL p2, BOOL p3, BOOL p4, float p5) { vh::invoke<void>(0x53E25C7ADC65CCAEull, p0, p1, p2, p3, p4, p5); }
+	static inline void SET_ENTITY_ROTATION(Entity p0, Vector3 p1, int p2, BOOL p3) { vh::invoke<void>(0x0121BBE16337CEB2ull, p0, p1, p2, p3); }
+	static inline void SET_ENTITY_VELOCITY(Entity p0, Vector3 p1) { vh::invoke<void>(0x91692E90E3664484ull, p0, p1); }
+}
+namespace VEHICLE {
+	static inline Entity GET_PED_IN_VEHICLE_SEAT(Entity p0, int p1) { return vh::invoke<Entity>(0x8F49AC9944BF22DDull, p0, p1); }
+}

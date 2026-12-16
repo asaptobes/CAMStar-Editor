@@ -137,6 +137,10 @@ uint64_t id, args[24], result[16];
 int argcells = 0, draws = 0;
 bool active = false, destroyed = false, lost = false, blocked = false;
 Vector3 rotation;
+Vector3 vehiclePos{}, vehicleRot{};
+bool driver = true;
+float vehicleSpeed = 0;
+int writes = 0;
 float lens;
 template <class T> T get(int offset) {
     T value;
@@ -192,7 +196,32 @@ uint64_t *nativeCall() {
         ret(Entity{2, 0});
         break;
     case 0x4F1ED7B7E7660CD7ull:
-        ret(get<Vector3>(2));
+        ret(vec(v(vehiclePos) + v(get<Vector3>(2))));
+        break;
+    case 0x8F49AC9944BF22DDull:
+        ret(driver ? Entity{1, 0} : Entity{});
+        break;
+    case 0x6C660BB25792A0F9ull:
+        ret(vehiclePos);
+        break;
+    case 0x3CD34B701F635079ull:
+        ret(vehicleRot);
+        break;
+    case 0x5ACC207E04945AEFull:
+        ret(vehicleSpeed);
+        break;
+    case 0x53E25C7ADC65CCAEull:
+        assert(args[0] == 2 && argcells == 8);
+        vehiclePos = get<Vector3>(2);
+        ++writes;
+        break;
+    case 0x0121BBE16337CEB2ull:
+        assert(args[0] == 2 && args[4] == 2);
+        vehicleRot = get<Vector3>(2);
+        break;
+    case 0x91692E90E3664484ull:
+        assert(args[0] == 2);
+        vehicleSpeed = 0;
         break;
     case 0xA03313B33C26950Bull:
         ret(1);
@@ -252,6 +281,61 @@ void step(int key) {
     focusedTick(.02f);
     keyboard(key, 1, 0, 0, 0, 1, 1);
     std::memset(input.tap, 0, sizeof input.tap);
+}
+void driveTests() {
+    DriveTake test;
+    assert(!test.ready() && test.append({0, {}, {0, 0, 179 * rad}}));
+    assert(test.append({1, {0, 10, 0}, {0, 0, -179 * rad}}));
+    assert(!test.append({1.02, {0, 60, 0}, {}}));
+    assert(closeEnough(test.sample(.5).radians.z, 180 * rad));
+    assert(closeEnough(test.sample(.2).pos.y, 2));
+    test.advance(1.2);
+    assert(test.paused && test.cursor == 1);
+    test.loop = 1;
+    test.paused = false;
+    test.speed = .5f;
+    test.advance(.4);
+    assert(closeEnough(float(test.cursor), .2f));
+    lost = false;
+    step(VK_END);
+    step('7');
+    step(VK_RETURN);
+    assert(recording && !active && handle < 0);
+    for (int i = 1; i <= 100; ++i) {
+        vehiclePos = {float(i) * .2f, 0, 0};
+        focusedTick(.02f);
+    }
+    step(VK_END);
+    assert(!recording && active && tab == 6 && take.ready() && writes == 0);
+    vehicleSpeed = 5;
+    step(VK_NEXT);
+    assert(!replaying && writes == 0);
+    vehicleSpeed = 0;
+    step(VK_NEXT);
+    assert(replaying && writes == 1 && closeEnough(vehiclePos.x, .2f));
+    step('L');
+    auto hold = vehiclePos.x;
+    step('U');
+    step('W');
+    assert(!d.subject.active && take.paused && closeEnough(hold, vehiclePos.x));
+    step('L');
+    step('V');
+    assert(vehiclePos.x > hold && d.subject.active);
+    d.cfg.mode = Push;
+    step('J');
+    assert(d.state == Playing && closeEnough(vehiclePos.x, .2f));
+    step(VK_NEXT);
+    assert(!replaying && closeEnough(vehiclePos.x, 20));
+    step(VK_NEXT);
+    int lastWrites = writes;
+    driver = false;
+    focusedTick(.02f);
+    assert(!replaying && writes == lastWrites);
+    driver = true;
+    vehiclePos.x = 50;
+    step(VK_NEXT);
+    step(VK_END);
+    assert(!active && !replaying && closeEnough(vehiclePos.x, 50));
 }
 int main() {
     motionTests();
@@ -332,6 +416,8 @@ int main() {
     assert(verified);
     step(VK_END);
     assert(!active && destroyed && handle < 0);
+    driveTests();
     std::remove("build/CAMStar-Editor.cfg");
-    std::puts("PASS: motion, targets, timing, paths, storage, mocked ViceHook controls and teardown");
+    std::puts("PASS: camera, storage, controls, drive recording, interpolation, looping, driver guards and "
+              "restore");
 }

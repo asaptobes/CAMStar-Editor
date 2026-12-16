@@ -4,11 +4,24 @@
 
 A standalone cinematic camera plugin for offline GTA VI story mode on Windows. The plugin runs through ViceHook and has its own controls, menu, settings and camera. Kerosene is optional.
 
-**0.1.1** · x64 · game build 1.0.2.1 (1794606036) · targets ViceHook 0.3.5. Compiled and tested with a simulated ViceHook host. In-game verification is pending.
+**0.1.2 experimental** · x64 · game build 1.0.2.1 (1794606036) · targets ViceHook 0.3.5. Compiled and tested with a simulated ViceHook host. In-game verification is pending.
+
+## Drive replay experiment
+
+This branch adds a single in-memory driving take. It repositions your actual vehicle. Test it on a short, clear route in offline free roam away from missions. Keep a separate save. Never load both versions together.
+
+1. Sit in the driver's seat. Press **End → 7 Drive → Record new drive**. The editor closes. Drive normally while the REC timer runs. Recording a new take replaces the old one.
+2. Park and press **End** to finish. If still moving when capture ends, the camera stays off so you can park. Then press End to open the editor.
+3. Stay in the same car and driver seat. **Page Down** starts the drive at the first pose. Press **V** to track the car or **U** to fly freely. **M** gives a rear view. **H** hides the editor.
+4. **L** pauses the car independently of the camera. On tab 7 adjust Replay rate, enable Loop drive or scrub the Take row with left/right. Loop cuts from the finish to the start. With looping off, the last frame holds.
+5. Press **J** to restart the driving take and selected camera shot together. The shot has its own duration, repeat settings and pause control (Space). **C** stops only the camera move.
+6. **Page Down** stops replay and returns the original car to its pre-replay parked pose. **End** does this and closes the editor. Losing focus stops replay. A driver or vehicle change stops further writes, including the return move. Stop replay before plugin reloads.
+
+The take captures body position and rotation for up to 120 seconds or 24,000 frames. It does not record steering, wheel spin, engine sound, traffic or pedestrians. Normal physics and collision remain enabled. Jitter, clipping and visible streaming delays are possible. Changing saves, closing the game or reloading the plugin loses the take. There is no AI driving or road clearing in this build.
 
 ## Install or upgrade
 
-Download the [0.1.1 release](https://github.com/asaptobes/CAMStar-Editor/releases/tag/v0.1.1). Close the game and move any old `CineCam-Director.asi` outside the mods folder to avoid loading two cameras. Keep your old settings and path. CAMStar reads `CineCam-Director.cfg` and `CineCam-Director.path` as fallbacks and writes its own files separately.
+Use the [0.1.1 release](https://github.com/asaptobes/CAMStar-Editor/releases/tag/v0.1.1) for regular filming. For replay testing, build this branch or use the experimental ZIP. Close the game and move your existing camera .asi outside mods before swapping builds. Keep your settings and paths.
 
 ## First shot
 
@@ -25,7 +38,7 @@ CAMStar moves the camera in real time. Capture footage with your usual recorder.
 | Key | Action |
 | --- | --- |
 | End | Enter or leave CAMStar and save settings on exit |
-| 1 / 2 / 3 / 4 / 5 / 6 | Lens, Target, Shots, Keys, Mount, Saves |
+| 1 / 2 / 3 / 4 / 5 / 6 / 7 | Lens, Target, Shots, Keys, Mount, Saves, Drive |
 | Up / Down, Left / Right, Enter | Select a row, adjust, activate. Hold Shift for larger steps |
 | Tab / H | Fold the menu / hide or restore the entire CAMStar display |
 | M | Attach or detach the rear mount. Press H while mounted to drive |
@@ -82,7 +95,7 @@ Use PowerShell and an x64 UCRT [LLVM-MinGW](https://github.com/mstorsjo/llvm-min
 .\build.ps1 -Bin C:\tools\llvm-mingw\bin -Test
 ```
 
-With the toolchain on PATH, omit `-Bin`. The plugin is written to `dist\CAMStar-Editor.asi`. The tests cover shot geometry, interpolation, input, target tracking, persistence and camera teardown using simulated native responses. They do not verify rendering, collision meshes or input routing in the game.
+With the toolchain on PATH, omit `-Bin`. The plugin is written to `dist\experimental\CAMStar-Editor.asi`. Tests use simulated native responses to check the camera and replay, including driver checks, interpolation, pause, loops and parking restoration. They do not verify rendering, collision meshes or input routing in the game.
 
 ## Credits
 

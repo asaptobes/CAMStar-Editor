@@ -11,17 +11,18 @@ try {
     & $dlltool -d third_party/vicehook/ViceHook.def -l build/ViceHook.lib
     if ($LASTEXITCODE) {throw 'Failed to create ViceHook import library'}
     $flags = @('-std=c++17','-Wall','-Wextra','-O2','-static','-Isrc','-Ithird_party/vicehook')
-    & $compiler @flags -shared src/plugin.cpp build/ViceHook.lib -luser32 '-Wl,--strip-all' -o dist/CAMStar-Editor.asi
+    New-Item -ItemType Directory -Force dist/experimental | Out-Null
+    & $compiler @flags -shared src/plugin.cpp build/ViceHook.lib -luser32 '-Wl,--strip-all' -o dist/experimental/CAMStar-Editor.asi
     if ($LASTEXITCODE) {throw 'Plugin build failed'}
-    New-Item -ItemType Directory -Force dist/CAMStar-Editor | Out-Null
-    Copy-Item -LiteralPath assets/camstar-wordmark.png,assets/camstar-icon.png -Destination dist/CAMStar-Editor
+    New-Item -ItemType Directory -Force dist/experimental/CAMStar-Editor | Out-Null
+    Copy-Item -LiteralPath assets/camstar-wordmark.png,assets/camstar-icon.png -Destination dist/experimental/CAMStar-Editor
     if ($Test) {
         & $compiler @flags tests/tests.cpp -o build/tests.exe
         if ($LASTEXITCODE) {throw 'Test build failed'}
         & .\build\tests.exe
         if ($LASTEXITCODE) {throw 'Tests failed'}
     }
-    tar.exe -a -cf dist/CAMStar-Editor-0.1.1.zip README.md THIRD_PARTY.md third_party/Kerosene-LICENSE third_party/vicehook/LICENSE third_party/vicehook/NOTICE.md -C dist CAMStar-Editor.asi CAMStar-Editor/camstar-wordmark.png CAMStar-Editor/camstar-icon.png
+    tar.exe -a -cf dist/CAMStar-Editor-0.1.2-experimental.zip README.md THIRD_PARTY.md third_party/Kerosene-LICENSE third_party/vicehook/LICENSE third_party/vicehook/NOTICE.md -C dist/experimental CAMStar-Editor.asi CAMStar-Editor/camstar-wordmark.png CAMStar-Editor/camstar-icon.png
     if ($LASTEXITCODE) {throw 'Packaging failed'}
 } finally {
     Pop-Location

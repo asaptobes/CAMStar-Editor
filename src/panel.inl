@@ -166,7 +166,7 @@ void controls(float dt) {
             if (d.state != Mounted) toggleMount();
             if (d.state == Mounted) clean = true;
         }
-    } else {
+    } else if (tab == 5) {
         if (button("Save as default", "Enter", "Use the current setup each time you open CAMStar."))
             notice(writeFile(defaultFile, snapshot()) ? "Default saved" : "Cannot save default");
         if (button("Load default", "Enter", "Restore your saved startup setup.")) loadSettings(defaultFile);
@@ -200,6 +200,30 @@ void controls(float dt) {
             storeSlot();
             row = 4;
         }
+    } else {
+        if (button("Record new drive", "Enter", "Replaces this take. Drive normally. End to finish."))
+            beginRecording();
+        if (button(replaying ? "Stop and return" : "Replay drive", "PgDn",
+                   "Park first. Replays your car on its route.")) {
+            if (replaying)
+                stopReplay();
+            else
+                startReplay();
+        }
+        if (button("Drive + camera", "J", "Restart the drive and selected shot together.")) startReplay(true);
+        if (button(take.paused ? "Resume drive" : "Pause drive", "L", "Camera controls remain live.") &&
+            replaying)
+            take.paused = !take.paused;
+        number("Replay rate", take.speed, .1f, 2, .05f, "%.2fx", "Only affects the vehicle playback clock.");
+        choice("Loop drive", take.loop, yes, 2, "Cuts back to the start at the end of each take.");
+        if (item("Take", fmt("%.1f / %.1f s", take.cursor, take.duration()),
+                 "While replaying, use left or right to scrub.") &&
+            delta && replaying) {
+            take.paused = true;
+            take.cursor = clamp(take.cursor + delta * (input.held[VK_SHIFT] ? 1. : .1), 0., take.duration());
+        }
+        if (button("Track car", "V", "Lock camera aim to your vehicle.")) currentCar();
+        if (button("Free aim", "U", "Fly independently of the replay.")) d.release();
     }
     row = (row + vertical + count) % count;
 }
@@ -234,12 +258,12 @@ void render() {
             drawImage(logo, x + .008f, y + .005f, width, 0, 1);
         } else
             text("CAMStar EDITOR", x + .012f, y + .021f, .026f, white);
-        text("v0.1.1", x + w - .012f, y + .03f, .015f, amber, 2);
-        const char *labels[] = {"1 Lens", "2 Target", "3 Shots", "4 Keys", "5 Mount", "6 Saves"};
-        for (int i = 0; i < 6; i++) {
-            float tx = x + i * w / 6;
-            if (tab == i) drawRect(tx, y + .088f, w / 6, .037f, 0x34404FFF);
-            text(labels[i], tx + w / 12, y + .097f, .014f, tab == i ? amber : dim, 1);
+        text("v0.1.2 EXP", x + w - .012f, y + .03f, .015f, amber, 2);
+        const char *labels[] = {"1 Lens", "2 Target", "3 Shots", "4 Keys", "5 Mount", "6 Saves", "7 Drive"};
+        for (int i = 0; i < 7; i++) {
+            float tx = x + i * w / 7;
+            if (tab == i) drawRect(tx, y + .088f, w / 7, .037f, 0x34404FFF);
+            text(labels[i], tx + w / 14, y + .097f, .013f, tab == i ? amber : dim, 1);
         }
         for (int i = 0; i < count; i++) {
             float top = start + line * i;
@@ -272,6 +296,12 @@ void render() {
              "Stop  "
              "   H   Hide UI     End   Exit",
              .5f, .938f, .014f, dim, 1);
+    }
+    if (replaying) {
+        drawRect(.35f, .85f, .3f, .035f, ink);
+        text(fmt("DRIVE   %s    %.1f / %.1f s    L   Pause    PgDn   Stop", take.paused ? "HOLD" : "PLAY",
+                 take.cursor, take.duration()),
+             .5f, .858f, .014f, amber, 1);
     }
     if (noticeTime > 0) {
         drawRect(.35f, .805f, .3f, .044f, ink);
